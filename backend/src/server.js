@@ -6,6 +6,8 @@ import client from 'prom-client';
 const app = express();
 const port = Number(process.env.PORT || 3000);
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+// Idle PostgreSQL connections may close during a controlled database restart.
+pool.on('error', err => console.error('Idle PostgreSQL connection closed:', err.message));
 app.use(cors());
 app.use(express.json());
 
