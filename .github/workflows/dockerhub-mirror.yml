@@ -1,0 +1,67 @@
+name: Mirror verified images to Docker Hub
+on:
+  workflow_dispatch:
+    inputs:
+      dockerhub_username:
+        description: Docker Hub account namespace (lowercase)
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOCKERHUB_USERNAME: ${{ inputs.dockerhub_username }}
+      FRONTEND_SRC: ghcr.io/rishabh00b/bookstore-frontend@sha256:bd3e49825d9ca691bda0bc4d5a817bf51e4180f8f6e4514cbf71968c68c8e76a
+      BACKEND_SRC: ghcr.io/rishabh00b/bookstore-backend@sha256:81d5f01979363f7e63562aa740dff2c1d3336d28664f870b97d88278757dda99
+    steps:
+      - name: Validate authentication and destination
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          test -n "$DOCKERHUB_TOKEN" || { echo "Add DOCKERHUB_TOKEN as an Actions repository secret before running."; exit 1; }
+          [[ "$DOCKERHUB_USERNAME" =~ ^[a-z0-9][a-z0-9_-]+$ ]] || { echo "Invalid Docker Hub namespace"; exit 1; }
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin
+      - name: Pull exact verified GHCR images
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_ACTOR" --password-stdin
+          docker pull "$FRONTEND_SRC"
+          docker pull "$BACKEND_SRC"
+          docker logout ghcr.io
+      - name: Publish to Docker Hub
+        run: |
+          set -o pipefail
+          mkdir -p evidence
+          for app in frontend backend; do
+            if [[ "$app" == frontend ]]; then source="$FRONTEND_SRC"; else source="$BACKEND_SRC"; fi
+            dest="docker.io/$DOCKERHUB_USERNAME/bookstore-$app:exam"
+            docker tag "$source" "$dest"
+            docker image inspect "$source" --format '{{.Id}}' > "evidence/$app-source-image-id.txt"
+            docker push "$dest" | tee "evidence/$app-dockerhub-push.txt"
+          done
+          docker logout docker.io
+      - name: Verify public pull and image identity
+        run: |
+          set -o pipefail
+          for app in frontend backend; do
+            dest="docker.io/$DOCKERHUB_USERNAME/bookstore-$app:exam"
+            docker image rm "$dest"
+            docker pull "$dest" | tee "evidence/$app-dockerhub-pull.txt"
+            docker image inspect "$dest" --format '{{.Id}}' > "evidence/$app-dockerhub-image-id.txt"
+            diff "evidence/$app-source-image-id.txt" "evidence/$app-dockerhub-image-id.txt"
+            echo "Anonymous pull verified; image ID matches the verified GHCR image: $dest"
+          done
+      - name: Upload Docker Hub evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dockerhub-publish-evidence
+          path: evidence/
+          if-no-files-found: ignore
