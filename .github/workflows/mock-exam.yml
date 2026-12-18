@@ -1,0 +1,67 @@
+name: Bookstore mock exam verification
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build images
+        run: |
+          mkdir -p evidence
+          set -o pipefail
+          bash scripts/build-images.sh 2>&1 | tee evidence/docker-build.txt
+      - name: Create Kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: bookstore-exam
+      - name: Load images into Kind
+        run: |
+          kind load docker-image --name bookstore-exam ghcr.io/rishabh00b/bookstore-frontend:exam ghcr.io/rishabh00b/bookstore-backend:exam
+          kubectl get nodes
+      - name: Publish images to GitHub Container Registry
+        continue-on-error: true
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for app in frontend backend; do
+            docker push "ghcr.io/rishabh00b/bookstore-$app:exam" | tee "evidence/registry-$app.txt"
+          done
+      - name: Deploy application and monitoring
+        run: |
+          set -o pipefail
+          bash scripts/deploy.sh 2>&1 | tee evidence/deployment.txt
+      - name: Install screenshot tooling
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Live test and collect evidence
+        run: |
+          set -o pipefail
+          kubectl -n bookstore port-forward svc/frontend 8080:80 >evidence/frontend-forward.txt 2>&1 &
+          kubectl -n bookstore port-forward svc/prometheus 9090:9090 >evidence/prometheus-forward.txt 2>&1 &
+          kubectl -n bookstore port-forward svc/grafana 3001:3000 >evidence/grafana-forward.txt 2>&1 &
+          python scripts/verify.py 2>&1 | tee evidence/verification.txt
+      - name: Capture diagnostics and status
+        if: always()
+        run: |
+          mkdir -p evidence
+          kubectl -n bookstore get pods,svc,pvc -o wide >evidence/final-status.txt 2>&1 || true
+          kubectl -n bookstore get events --sort-by=.lastTimestamp >evidence/events.txt 2>&1 || true
+          for dep in backend frontend prometheus grafana kube-state-metrics db; do
+            kubectl -n bookstore logs deploy/$dep --tail=100 >"evidence/$dep.log" 2>&1 || true
+          done
+      - name: Upload real evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bookstore-evidence
+          path: evidence/
