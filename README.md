@@ -43,10 +43,28 @@ Grafana mock-only credentials: admin / mock-admin-local-only. Change credentials
 
 ## Registry
 
-Image names: `ghcr.io/rishabh00b/bookstore-frontend:exam` and `ghcr.io/rishabh00b/bookstore-backend:exam`.
-The workflow attempts to push images to GHCR using its ephemeral token. Check the registry push logs; these names do not prove successful publication. GHCR packages may initially be private; use an authorized pull secret or make the packages public if permitted. The workflow separately loads its built images into Kind so registry visibility does not prevent testing.
+Both registries contain the tested images. The Docker Hub publication was verified by an anonymous pull and the image identities matched the exact GHCR source images from the successful end-to-end test.
 
-To push manually using Docker Hub, log in, tag and push both images; update the deployment image references to match.
+| Image | GHCR | Public Docker Hub |
+|---|---|---|
+| Frontend | `ghcr.io/rishabh00b/bookstore-frontend:exam` | [`rishabh0b/bookstore-frontend:exam`](https://hub.docker.com/r/rishabh0b/bookstore-frontend) |
+| Backend | `ghcr.io/rishabh00b/bookstore-backend:exam` | [`rishabh0b/bookstore-backend:exam`](https://hub.docker.com/r/rishabh0b/bookstore-backend) |
+
+Verified Docker Hub digests:
+
+- Frontend: `sha256:bd3e49825d9ca691bda0bc4d5a817bf51e4180f8f6e4514cbf71968c68c8e76a`
+- Backend: `sha256:81d5f01979363f7e63562aa740dff2c1d3336d28664f870b97d88278757dda99`
+
+See the [successful Docker Hub mirror run](https://github.com/Rishabh00b/SSED-ESE-Set-A/actions/runs/50227411004) and [push/pull evidence artifact](https://github.com/Rishabh00b/SSED-ESE-Set-A/actions/runs/50227411004/artifacts/17196581231). GHCR pull access may require authorization. For local use without rebuilding, pull the verified public images and tag them as the names used by the supplied Kubernetes manifests before loading them into Kind or Minikube:
+
+```bash
+docker pull rishabh0b/bookstore-frontend:exam
+docker pull rishabh0b/bookstore-backend:exam
+docker tag rishabh0b/bookstore-frontend:exam ghcr.io/rishabh00b/bookstore-frontend:exam
+docker tag rishabh0b/bookstore-backend:exam ghcr.io/rishabh00b/bookstore-backend:exam
+```
+
+Follow the image-loading and deployment steps above. The images use local mock credentials/configuration only.
 
 ## Monitoring and validation
 
